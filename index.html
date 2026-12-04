@@ -73,7 +73,7 @@
   /* host */
   .host { flex: 1; display: grid; grid-template-columns: 1.1fr 1fr; gap: 28px; align-items: center; max-width: 1300px; width: 100%; margin: 0 auto; }
   @media (max-width: 760px) { .host { grid-template-columns: 1fr; } }
-  .qr { background: #fff; border-radius: 20px; padding: 14px; width: min(34vh, 300px); height: min(34vh, 300px); }
+  .qr { background: #fff; border-radius: 20px; padding: 14px; width: min(34vh, 300px, 100%); aspect-ratio: 1; }
   .qr svg { width: 100%; height: 100%; display: block; }
   .code { font-size: clamp(48px, 9vw, 104px); font-weight: 900; letter-spacing: .14em; color: var(--gold); line-height: 1; }
   .url { font-size: 15px; word-break: break-all; -webkit-user-select: text; user-select: text; }
@@ -152,8 +152,57 @@
 <body>
 <div id="app"></div>
 <div id="fx"></div>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<!--NATIVE-->
+<script src="vendor/qrcode.min.js"></script>
+<script>
+/* Two ways to connect. On the web, PeerJS links phones to the host through a public introduction service.
+   Inside the native iPad app, the app itself serves this page and sets WS_PORT, and everything talks to the
+   iPad directly over the local network. WSPeer below mimics the small part of the PeerJS API the game uses. */
+if (window.WS_PORT) {
+  class Emitter { constructor() { this._h = {}; } on(e, f) { (this._h[e] = this._h[e] || []).push(f); return this; } emit(e, a) { (this._h[e] || []).slice().forEach(f => f(a)); } }
+  class WSConn extends Emitter { constructor() { super(); this.open = false; } send(d) { this._send(d); } close() { this._close(); } }
+  window.Peer = class WSPeer extends Emitter {
+    constructor(id) { super(); this.id = id; this.destroyed = false; this.disconnected = true; this._host = !!id; this._conns = new Map(); this._conn = null; this._start(); }
+    _start() {
+      const ws = this._ws = new WebSocket('ws://' + location.hostname + ':' + window.WS_PORT), tx = o => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); };
+      ws.onopen = () => { tx({ role: this._host ? 'host' : 'player' }); this.disconnected = false; this.emit('open', this.id); };
+      ws.onmessage = e => {
+        let m; try { m = JSON.parse(e.data); } catch { return; }
+        if (this._host) {
+          let c = this._conns.get(m.cid);
+          if (m.ev === 'open') {
+            c = new WSConn(); c.open = true; c._send = d => tx({ cid: m.cid, d });
+            c._close = () => { tx({ cid: m.cid, close: true }); if (c.open) { c.open = false; this._conns.delete(m.cid); c.emit('close'); } };
+            this._conns.set(m.cid, c); this.emit('connection', c);
+          } else if (c && m.ev === 'data') c.emit('data', m.d);
+          else if (c && m.ev === 'close') { c.open = false; this._conns.delete(m.cid); c.emit('close'); }
+        } else {
+          const c = this._conn;
+          if (m.ev === 'nohost') this.emit('error', { type: 'peer-unavailable' });
+          else if (m.ev === 'ready') { this._ready = true; if (c && !c.open) { c.open = true; c.emit('open'); } }
+          else if (c && 'd' in m) c.emit('data', m.d);
+        }
+      };
+      ws.onclose = () => {
+        if (this._ws !== ws) return;
+        this.disconnected = true; this._ready = false;
+        for (const c of this._conns.values()) { c.open = false; c.emit('close'); } this._conns.clear();
+        if (this._conn && this._conn.open) { this._conn.open = false; this._conn.emit('close'); }
+        if (!this.destroyed) { this.emit('disconnected'); if (!this._host) this.emit('error', { type: 'network' }); }
+      };
+    }
+    connect() {
+      const c = this._conn = new WSConn(), ws = this._ws;
+      c._send = d => { if (ws.readyState === 1) ws.send(JSON.stringify(d)); };
+      c._close = () => ws.close();
+      if (this._ready) setTimeout(() => { if (!c.open) { c.open = true; c.emit('open'); } }, 0);
+      return c;
+    }
+    reconnect() { if (!this.destroyed && this.disconnected) this._start(); }
+    destroy() { this.destroyed = true; try { this._ws.close(); } catch {} }
+  };
+} else document.write('<script src="vendor/peerjs.min.js"><\/script>');
+</script>
 <script>
 'use strict';
 const app = document.getElementById('app'), fx = document.getElementById('fx');
@@ -359,6 +408,7 @@ const Host = {
     loadDict().then(() => { this.dict = 'ready'; this.render(); }, e => { this.dict = 'error: ' + e.message; this.render(); });
     this.open();
     this.render();
+    if (window.WS_PORT) Sound.init();                     // the native app allows sound without a first tap
     app.addEventListener('click', e => {
       const b = e.target.closest('[data-act]'); if (!b) return;
       const a = b.dataset.act;
@@ -368,6 +418,9 @@ const Host = {
       if (a === 'end') this.finish();
       if (a === 'lobby') this.goLobby();
       if (a === 'kick') this.kick(b.dataset.id);
+      if (a === 'records') { this.showRecords = !this.showRecords; this.render(); }
+      if (a === 'delrec' && confirm("Delete this record? This can't be undone.")) { const all = this.allStats(); delete all[b.dataset.key]; store.set('ws-stats', JSON.stringify(all)); this.render(); }
+      if (a === 'delall' && confirm("Delete every record? This can't be undone.")) { store.set('ws-stats', '{}'); this.render(); }
       if (a === 'clearstats' && confirm("Reset this group's record? This can't be undone.")) {
         const all = this.allStats(); delete all[this.groupKey([...this.players.values()].map(p => p.name))];
         store.set('ws-stats', JSON.stringify(all)); this.render();
@@ -581,6 +634,18 @@ const Host = {
     all[key] = g; store.set('ws-stats', JSON.stringify(all));
     return g;
   },
+  recordsHtml() {
+    const all = this.allStats(), keys = Object.keys(all).sort((a, b) => (all[b].last || 0) - (all[a].last || 0));
+    return `<div class="results">
+      <div class="row" style="justify-content:space-between">${LOGO}
+        <div class="row">${keys.length ? `<button class="btn ghost" data-act="delall">Delete all</button>` : ''}<button class="btn" data-act="records">Back</button></div></div>
+      <h2>📊 Records <span class="dim">· ${keys.length} group${keys.length === 1 ? '' : 's'}</span></h2>
+      ${keys.map(k => `<div class="stack" style="gap:8px">${this.statsHtml(all[k])}
+        <div class="row" style="justify-content:space-between"><span class="dim">Last played ${all[k].last ? new Date(all[k].last).toLocaleDateString() : '–'}</span>
+        <button class="btn ghost small" data-act="delrec" data-key="${esc(k)}">Delete this record</button></div></div>`).join('')
+        || '<p class="dim">No games recorded yet. A record is saved each time a game finishes.</p>'}
+    </div>`;
+  },
   statsHtml(g) {
     const rows = Object.values(g.p).sort((a, b) => b.wins - a.wins || b.points - a.points);
     const title = rows.length > 1 ? rows.map(e => esc(e.name)).join(' vs ') : esc(rows[0].name) + ' (solo)';
@@ -593,8 +658,10 @@ const Host = {
     const s = this.settings, players = [...this.players.values()];
     this.showNet(); Music.start(); Music.bpm = this.phase === 'play' ? 152 : 112;
     if (this.phase === 'lobby') {
-      const url = location.origin + location.pathname + '?join=' + this.code;
-      const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+      if (this.showRecords) { app.innerHTML = this.recordsHtml(); return; }
+      const native = !!window.WS_PORT;
+      const url = (native ? window.LAN_URL : location.origin + location.pathname) + '?join=' + this.code;
+      const local = !native && /^(localhost|127\.|\[::1\])/.test(location.hostname);
       let qr = '';
       try { const q = qrcode(0, 'M'); q.addData(url); q.make(); qr = q.createSvgTag({ cellSize: 8, margin: 0, scalable: true }); } catch {}
       const seg = (k, opts) => `<div class="seg">${opts.map(([v, label]) =>
@@ -608,6 +675,8 @@ const Host = {
           <div class="qr">${qr}</div>
           <div class="code">${this.code}</div>
           <p class="dim url">${esc(url)}</p>
+          ${native && !window.LAN_URL ? `<div class="warn">This iPad isn't on Wi-Fi, so phones can't reach it. Join a Wi-Fi network, then reopen the app.</div>` : ''}
+          ${native && window.LAN_URL ? `<p class="dim" style="font-size:14px">Phones must be on the same Wi-Fi as this iPad.</p>` : ''}
           ${local ? `<div class="warn">This page is open at a <b>localhost</b> address, which phones can't reach. Open it using a hosted URL so the QR code works.</div>` : ''}
         </div>
         <div class="stack">
@@ -626,6 +695,7 @@ const Host = {
             <div class="setting">Words found by 2+ players ${seg('cancel', [[true, 'Score 0'], [false, 'Still score']])}</div>
           </div>
           <button class="btn" data-act="start" ${ready ? '' : 'disabled'}>${this.dict === 'loading' ? 'Loading dictionary…' : this.dict !== 'ready' ? 'Dictionary failed to load' : 'Start game'}</button>
+          <button class="btn ghost small" data-act="records" style="align-self:flex-start">📊 Records</button>
         </div>
       </div>`;
     } else if (this.phase === 'intro') {
