@@ -285,6 +285,11 @@ const Sound = {
   fanfare() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => this.tone(f, .28, 'triangle', .14, i * .13)); },
 };
 ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, () => Sound.init(), true));
+// Go quiet whenever the page is not on screen (app minimised, tab switched, device locked).
+document.addEventListener('visibilitychange', () => {
+  const c = Sound.ctx; if (!c) return;
+  try { const p = document.visibilityState === 'hidden' ? c.suspend() : c.resume(); if (p && p.catch) p.catch(() => {}); } catch {}
+});
 /* background music, generated in the browser (host screen only) */
 const Music = {
   on: store.get('ws-music') !== '0', timer: null, step: 0, next: 0, bpm: 100, gain: null, notes: 0,

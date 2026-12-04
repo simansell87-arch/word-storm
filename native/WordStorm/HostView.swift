@@ -32,6 +32,14 @@ struct HostView: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
     final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+        /// The host screen's web view, so the app can silence it when it leaves the screen.
+        static weak var web: WKWebView?
+
+        /// Pauses or resumes the game's sound. Called when the app goes to the background or returns.
+        static func setAudio(playing: Bool) {
+            web?.evaluateJavaScript("typeof Sound !== 'undefined' && Sound.ctx && Sound.ctx.\(playing ? "resume" : "suspend")(); 0")
+        }
+
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             NSLog("WordStorm page: %@", String(describing: message.body))
         }
@@ -39,6 +47,7 @@ struct HostView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { NSLog("WordStorm page failed: %@", error.localizedDescription) }
 
         func load(_ web: WKWebView) {
+            Coordinator.web = web
             web.load(URLRequest(url: URL(string: "http://127.0.0.1:\(GameServer.httpPort)/?host")!))
             // Safety net: if the game has not drawn itself a few seconds later, load it again.
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak web] in

@@ -25,6 +25,12 @@ struct WordStormApp: App {
                 // iOS shuts the listeners down in the background; bring them back when the app returns.
                 GameServer.shared.start()
                 UIApplication.shared.isIdleTimerDisabled = true
+                try? AVAudioSession.sharedInstance().setActive(true)
+                HostView.Coordinator.setAudio(playing: true)
+            } else {
+                // Minimised or covered: stop the music straight away.
+                HostView.Coordinator.setAudio(playing: false)
+                if newPhase == .background { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
             }
         }
     }
