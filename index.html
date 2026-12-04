@@ -411,6 +411,7 @@ const Host = {
 
   start() {
     try { Object.assign(this.settings, JSON.parse(store.get('ws-settings') || '{}')); } catch {}
+    if (!this.settings.v2) { this.settings.v2 = 1; this.settings.cancel = 'first'; }   // one-off: switch to first-finder scoring
     loadDict().then(() => { this.dict = 'ready'; this.render(); }, e => { this.dict = 'error: ' + e.message; this.render(); });
     this.open();
     this.render();
@@ -539,6 +540,7 @@ const Host = {
     this.round = { n: this.game.n, total: this.game.total, type, minLen, secs, x: type === 'big' || type === 'lightning' ? 2 : 1 };
     this.setBoard();
     for (const p of this.players.values()) p.words = [];
+    this.firstBy = new Map();                             // word -> id of the player who found it first this round
     this.star = -1; this.scrambled = false; this.results = null; this.lastSec = -1;
     this.phase = 'intro'; this.introEnd = Date.now() + 5000;
     clearInterval(this.tick); clearInterval(this.starT); clearTimeout(this.introT);
@@ -587,6 +589,15 @@ const Host = {
     if (w.length < this.round.minLen) return no('Too short');
     if (p.words.some(x => x.w === w)) return no('Already found');
     if (!this.words.has(w)) return no('Not a word');
+    const firstId = this.firstBy.get(w), first = firstId && firstId !== p.id ? this.players.get(firstId) : null;
+    if (!firstId) this.firstBy.set(w, p.id);
+    if (first && this.settings.cancel === 'first') {       // someone beat them to it: no points, and everyone hears about it
+      p.words.push({ w, pts: 0 });
+      this.send(p, { t: 'wr', w, ok: true, pts: 0, late: first.name });
+      const chipL = document.querySelector(`[data-p="${CSS.escape(p.id)}"] b`); if (chipL) chipL.textContent = p.words.length;
+      floatUp(`🖕 ${avatar(first.ch, 40)} ${esc(first.name)} got there before ${esc(p.name)}!`, innerWidth / 2, innerHeight * .2, 'banner'); Sound.bad();
+      return;
+    }
     let m = this.round.x; const tags = [];
     let gold = 1; for (const i of path) gold *= this.mult[i];
     gold = Math.min(gold, 12);                             // big grids have many gold tiles: cap the combined bonus
@@ -611,7 +622,10 @@ const Host = {
     const cancel = this.settings.cancel, counts = new Map();
     for (const p of this.players.values()) for (const x of p.words) counts.set(x.w, (counts.get(x.w) || 0) + 1);
     const table = [...this.players.values()].map(p => {
-      const words = p.words.map(x => { const shared = counts.get(x.w) > 1; return { w: x.w, shared, pts: shared && cancel ? 0 : x.pts }; })
+      const words = p.words.map(x => {
+        const dup = counts.get(x.w) > 1, shared = cancel === 'first' ? dup && this.firstBy.get(x.w) !== p.id : dup;
+        return { w: x.w, shared, pts: shared && cancel ? 0 : x.pts };
+      })
         .sort((a, b) => b.pts - a.pts || b.w.length - a.w.length || a.w.localeCompare(b.w));
       const score = words.reduce((n, x) => n + x.pts, 0);
       p.total += score;
@@ -699,7 +713,7 @@ const Host = {
             <div class="setting">Grid size ${seg('size', [4, 5, 6, 7, 8, 9, 10].map(n => [n, n + '×' + n]))}</div>
             <div class="setting">Round time ${seg('secs', [[60, '1 min'], [120, '2 min'], [180, '3 min']])}</div>
             <div class="setting">Shortest word ${seg('minLen', [[3, '3 letters'], [4, '4 letters']])}</div>
-            <div class="setting">Words found by 2+ players ${seg('cancel', [[true, 'Score 0'], [false, 'Still score']])}</div>
+            <div class="setting">Words found by 2+ players ${seg('cancel', [['first', 'First finder scores'], [true, 'Nobody scores'], [false, 'Everyone scores']])}</div>
           </div>
           <button class="btn" data-act="start" ${ready ? '' : 'disabled'}>${this.dict === 'loading' ? 'Loading dictionary…' : this.dict !== 'ready' ? 'Dictionary failed to load' : 'Start game'}</button>
           <button class="btn ghost small" data-act="records" style="align-self:flex-start">📊 Records</button>
@@ -728,7 +742,7 @@ const Host = {
           <div class="row"><button class="btn ghost" data-act="lobby">Lobby</button>
           <button class="btn" data-act="${r.final ? 'start' : 'next'}">${r.final ? 'New game' : 'Next round'}</button></div></div>
         ${r.final && winners.length ? `<div class="winner">🏆 ${winners.length > 1 ? "It's a tie: " : ''}${winners.map(p => esc(p.name)).join(' & ')} ${winners.length > 1 ? '' : 'wins!'}</div>` : ''}
-        <p class="dim" style="font-weight:700">${t.icon} ${t.name} · Round ${r.round.n} of ${r.round.total} · ${r.foundCount} of ${r.total} possible words found${r.cancel ? ' · crossed-out words were found by more than one player' : ''}</p>
+        <p class="dim" style="font-weight:700">${t.icon} ${t.name} · Round ${r.round.n} of ${r.round.total} · ${r.foundCount} of ${r.total} possible words found${r.cancel === 'first' ? ' · crossed-out words were found by someone else first' : r.cancel ? ' · crossed-out words were found by more than one player' : ''}</p>
         <div class="board">${r.table.map((p, i) => `<div class="card pcard ${p.total === top && top > 0 ? 'win' : ''}" style="--i:${i}">
           <h3><span>${avatar(p.ch, 44)}${esc(p.name)}<button class="x" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">✕</button></span><span><span class="dim" style="font-size:16px">+${p.score}</span> <span style="color:var(--gold)">${p.total}</span></span></h3>
           <div class="words">${p.words.map(x => `<span class="w ${x.shared && r.cancel ? 'shared' : ''}">${x.w}<sup>${x.pts || ''}</sup></span>`).join('') || '<span class="dim">No words</span>'}</div>
@@ -822,7 +836,11 @@ const Player = {
       if (this.st) this.st.star = m.i;
       document.querySelectorAll('.grid .tile').forEach((t, k) => t.classList.toggle('star', k === m.i));
     } else if (m.t === 'wr') {
-      if (m.ok) {
+      if (m.ok && m.late) {
+        this.found.unshift({ w: m.w, pts: 0 }); this.renderFound(true);
+        this.flash(`🖕 ${m.late} got ${m.w} first`, 'bad'); Sound.bad();
+        if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
+      } else if (m.ok) {
         this.found.unshift({ w: m.w, pts: m.pts }); this.renderFound(true);
         this.flash(`${m.w} +${m.pts}${m.tags && m.tags.length ? ' ' + m.tags.join(' ') : ''}`, 'good');
         const g = document.querySelector('.gridwrap'), r = g && g.getBoundingClientRect();
@@ -855,7 +873,7 @@ const Player = {
   },
   renderFound(isNew) {
     const el = document.getElementById('found'); if (!el) return;
-    el.innerHTML = this.found.map((x, i) => `<span class="w ${isNew && i === 0 ? 'new' : ''}">${x.w}<sup>${x.pts}</sup></span>`).join('');
+    el.innerHTML = this.found.map((x, i) => `<span class="w ${isNew && i === 0 ? 'new' : ''} ${x.pts ? '' : 'shared'}">${x.w}<sup>${x.pts || ''}</sup></span>`).join('');
     const c = document.getElementById('score'); if (c) c.textContent = this.found.reduce((n, x) => n + x.pts, 0) + ' pts';
   },
   submit() {
