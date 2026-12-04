@@ -57,9 +57,9 @@
     position: relative; background: var(--tile); color: var(--tile-ink); border-radius: 16%; display: flex; align-items: center; justify-content: center;
     font-weight: 900; font-size: calc(var(--w) / var(--n) * .52); box-shadow: 0 calc(var(--w) * .012) 0 #d9c891; line-height: 1; transition: transform .08s;
   }
-  .grid.deal .tile { animation: deal .45s cubic-bezier(.2, 1.4, .4, 1) both; animation-delay: calc(var(--i) * 35ms); }
+  .grid.deal .tile { animation: deal .45s cubic-bezier(.2, 1.4, .4, 1) both; animation-delay: calc(var(--i) * var(--d, 35ms)); }
   @keyframes deal { from { transform: scale(0) rotate(-25deg); opacity: 0; } }
-  .tile::after { position: absolute; top: 4%; right: 6%; font-size: calc(var(--w) / var(--n) * .17); font-weight: 900; }
+  .tile::after { position: absolute; top: 4%; right: 6%; font-size: max(8px, calc(var(--w) / var(--n) * .17)); font-weight: 900; }
   .tile[data-m] { background: linear-gradient(160deg, #ffe58a, #ffb93d); box-shadow: 0 calc(var(--w) * .012) 0 #c98a1c; }
   .tile[data-m]::after { content: '×' attr(data-m); color: #7a4a00; }
   .tile.star { background: linear-gradient(160deg, #c9f3ff, #7fd4ff); box-shadow: 0 calc(var(--w) * .012) 0 #3d94c4, 0 0 calc(var(--w) * .05) #7fd4ff; animation: starpulse 1.2s ease-in-out infinite; }
@@ -72,7 +72,8 @@
 
   /* host */
   .host { flex: 1; display: grid; grid-template-columns: 1.1fr 1fr; gap: 28px; align-items: center; max-width: 1300px; width: 100%; margin: 0 auto; }
-  @media (max-width: 760px) { .host { grid-template-columns: 1fr; } }
+  :root { --hostw: min(82vh, 54vw, 900px); }
+  @media (max-width: 760px) { .host { grid-template-columns: 1fr; } :root { --hostw: min(92vw, 60vh); } }
   .qr { background: #fff; border-radius: 20px; padding: 14px; width: min(34vh, 300px, 100%); aspect-ratio: 1; }
   .qr svg { width: 100%; height: auto; aspect-ratio: 1; display: block; }
   .code { font-size: clamp(48px, 9vw, 104px); font-weight: 900; letter-spacing: .14em; color: var(--gold); line-height: 1; }
@@ -85,7 +86,7 @@
   .pcard .x { margin: 0; }
   .chip b { color: var(--gold); }
   @keyframes pop { from { transform: scale(0); } }
-  .seg { display: inline-flex; background: #221c55; border-radius: 12px; padding: 4px; }
+  .seg { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; background: #221c55; border-radius: 12px; padding: 4px; }
   .seg button { border: 0; background: none; padding: 8px 12px; border-radius: 9px; font-weight: 800; color: var(--dim); cursor: pointer; }
   .seg button.on { background: var(--accent); color: #fff; }
   .setting { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-weight: 700; }
@@ -236,7 +237,7 @@ const TYPES = {
 const REACTS = ['😂', '👏', '🔥', '😱', '🎉'];
 
 const gridHtml = (grid, size, w, mult, star, deal) =>
-  `<div class="gridwrap" style="--w:${w}"><div class="grid ${deal ? 'deal' : ''}" style="--n:${size};--w:${w}">${grid.map((c, i) =>
+  `<div class="gridwrap" style="--w:${w}"><div class="grid ${deal ? 'deal' : ''}" style="--n:${size};--w:${w};--d:${Math.round(560 / grid.length)}ms">${grid.map((c, i) =>
     `<div class="tile ${i === star ? 'star' : ''}" data-i="${i}" ${mult && mult[i] > 1 ? `data-m="${mult[i]}"` : ''} style="--i:${i}">${c === 'QU' ? 'Qu' : c}</div>`).join('')}</div><svg class="trail"><polyline/></svg></div>`;
 const introHtml = r => { const t = TYPES[r.type]; return `<div class="center intro"><p class="dim" style="font-size:22px;font-weight:800">Round ${r.n} of ${r.total}</p>
   <div class="icon">${t.icon}</div><h1>${t.name}</h1><p class="desc">${t.desc}</p><div class="cd" id="cd"></div></div>`; };
@@ -390,7 +391,7 @@ function solve(grid, size) {
 const WEIGHTS = { E: 12, A: 9, I: 8, O: 8, T: 7, N: 6, R: 6, S: 6, L: 4, D: 4, U: 4, G: 3, C: 3, M: 3, P: 3, H: 3, B: 2, F: 2, Y: 2, W: 2, K: 1, V: 1, X: 1, Z: 1, J: 1, QU: 1 };
 const BAG = Object.entries(WEIGHTS).flatMap(([l, n]) => Array(n).fill(l));
 function newBoard(size, minLen) {
-  const want = (size === 4 ? 70 : 160) * (minLen > 3 ? .6 : 1);
+  const want = Math.round(1.1 * size * size * size) * (minLen > 3 ? .6 : 1);   // 4×4 ≈ 70 words, 5×5 ≈ 140, 10×10 ≈ 1100
   let best = null;
   for (let t = 0; t < 25; t++) {
     const grid = Array.from({ length: size * size }, () => BAG[rnd(BAG.length)]);
@@ -548,7 +549,7 @@ const Host = {
     const s = this.settings, b = newBoard(s.size, this.round.minLen);
     this.grid = b.grid; this.words = b.words; this.nb = neighbors(s.size);
     this.mult = this.grid.map(() => 1);
-    if (this.round.type === 'gold') shuffle(this.grid.map((_, i) => i)).slice(0, 3).forEach((i, k) => this.mult[i] = k === 2 ? 3 : 2);
+    if (this.round.type === 'gold') shuffle(this.grid.map((_, i) => i)).slice(0, Math.max(3, Math.round(this.grid.length / 6))).forEach((i, k) => this.mult[i] = k % 3 === 2 ? 3 : 2);
   },
   beginPlay() {
     if (this.phase !== 'intro') return;
@@ -588,6 +589,7 @@ const Host = {
     if (!this.words.has(w)) return no('Not a word');
     let m = this.round.x; const tags = [];
     let gold = 1; for (const i of path) gold *= this.mult[i];
+    gold = Math.min(gold, 12);                             // big grids have many gold tiles: cap the combined bonus
     if (gold > 1) { m *= gold; tags.push('💰×' + gold); }
     if (seen.has(this.star)) { m *= 2; tags.push('⭐×2'); }
     let pts = scoreFor(w.length) * m;
@@ -694,7 +696,7 @@ const Host = {
           <div class="card stack">
             <div class="setting">Rounds${seg('rounds', [[1, '1'], [3, '3'], [5, '5']])}</div>
             <div class="setting">Round types ${seg('mix', [[true, 'Mixed'], [false, 'Classic only']])}</div>
-            <div class="setting">Grid ${seg('size', [[4, '4 × 4'], [5, '5 × 5']])}</div>
+            <div class="setting">Grid size ${seg('size', [4, 5, 6, 7, 8, 9, 10].map(n => [n, n + '×' + n]))}</div>
             <div class="setting">Round time ${seg('secs', [[60, '1 min'], [120, '2 min'], [180, '3 min']])}</div>
             <div class="setting">Shortest word ${seg('minLen', [[3, '3 letters'], [4, '4 letters']])}</div>
             <div class="setting">Words found by 2+ players ${seg('cancel', [[true, 'Score 0'], [false, 'Still score']])}</div>
@@ -709,7 +711,7 @@ const Host = {
     } else if (this.phase === 'play') {
       const r = this.round, t = TYPES[r.type];
       app.innerHTML = `<div class="host">
-        <div style="display:flex;justify-content:center">${gridHtml(this.grid, s.size, 'min(82vh, 54vw, 760px)', this.mult, this.star, true)}</div>
+        <div style="display:flex;justify-content:center">${gridHtml(this.grid, s.size, 'var(--hostw)', this.mult, this.star, true)}</div>
         <div class="stack" style="align-items:center;text-align:center">
           <div class="badge" style="font-size:22px">${t.icon} ${t.name} · Round ${r.n} of ${r.total}</div>
           <div class="timer" id="timer">${fmt(this.endsAt - Date.now())}</div>
