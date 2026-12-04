@@ -1,0 +1,41 @@
+name: WordStorm
+options:
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+targets:
+  WordStorm:
+    type: application
+    platform: iOS
+    sources:
+      - path: WordStorm
+      # The game itself is the same web page the website uses. It is bundled into the app from the folder above.
+      - path: ../index.html
+        buildPhase: resources
+      - path: ../words.txt
+        buildPhase: resources
+      - path: ../vendor/qrcode.min.js
+        buildPhase: resources
+    info:
+      path: WordStorm/Info.plist
+      properties:
+        CFBundleDisplayName: Word Storm
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UIStatusBarHidden: true
+        ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: Word Storm lets phones on your Wi-Fi join the game on this device.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.simansell87-arch.wordstorm
+        PRODUCT_NAME: WordStorm
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
