@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Word Storm">
+<meta name="theme-color" content="#1b1740">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="manifest" href="manifest.json">
 <title>Word Storm</title>
 <style>
   :root {
@@ -73,6 +80,9 @@
   .chips { display: flex; flex-wrap: wrap; gap: 10px; }
   .chip { display: inline-flex; align-items: center; gap: 8px; background: #453b96; padding: 6px 16px 6px 6px; border-radius: 999px; font-weight: 800; font-size: 18px; animation: pop .35s cubic-bezier(.2, 1.6, .4, 1) both; }
   .chip.off { opacity: .45; }
+  .x { border: 0; background: rgba(0,0,0,.25); color: var(--dim); width: 26px; height: 26px; border-radius: 50%; font-size: 13px; font-weight: 900; cursor: pointer; padding: 0; flex: none; margin-right: -8px; }
+  .x:active { background: var(--bad); color: #fff; }
+  .pcard .x { margin: 0; }
   .chip b { color: var(--gold); }
   @keyframes pop { from { transform: scale(0); } }
   .seg { display: inline-flex; background: #221c55; border-radius: 12px; padding: 4px; }
@@ -357,6 +367,7 @@ const Host = {
       if (a === 'next') this.nextRound();
       if (a === 'end') this.finish();
       if (a === 'lobby') this.goLobby();
+      if (a === 'kick') this.kick(b.dataset.id);
       if (a === 'clearstats' && confirm("Reset this group's record? This can't be undone.")) {
         const all = this.allStats(); delete all[this.groupKey([...this.players.values()].map(p => p.name))];
         store.set('ws-stats', JSON.stringify(all)); this.render();
@@ -392,6 +403,10 @@ const Host = {
         if (m.t === 'hello') {
           const id = String(m.id || '').slice(0, 40); if (!id) return;
           let name = String(m.name || 'Player').trim().slice(0, 14) || 'Player';
+          if (!this.players.has(id)) {
+            const ghost = [...this.players.values()].find(x => !x.on && x.name.toLowerCase() === name.toLowerCase());
+            if (ghost) { this.players.delete(ghost.id); ghost.id = id; this.players.set(id, ghost); }
+          }
           const taken = n => [...this.players.values()].some(x => x.id !== id && x.name.toLowerCase() === n.toLowerCase());
           for (let k = 2; taken(name); k++) name = name.replace(/ \d+$/, '') + ' ' + k;
           p = this.players.get(id) || { id, words: [], total: 0 };
@@ -426,7 +441,17 @@ const Host = {
     el.textContent = this.net; el.style.display = this.net ? '' : 'none';
   },
   allReady() { const ps = [...this.players.values()]; return !!trie && ps.length > 0 && ps.every(p => p.ready); },
-  goLobby() { for (const p of this.players.values()) p.ready = false; this.phase = 'lobby'; this.broadcast(); this.render(); },
+  kick(id) {
+    const p = this.players.get(id);
+    if (!p || !confirm(`Remove ${p.name} from the game?`)) return;
+    this.send(p, { t: 'kicked' });
+    const c = p.conn; p.conn = null; setTimeout(() => { try { c && c.close(); } catch {} }, 400);
+    this.players.delete(id);
+    if (this.results) this.results.table = this.results.table.filter(r => r.id !== id);
+    if (this.phase === 'play') { const el = document.querySelector(`[data-p="${CSS.escape(id)}"]`); if (el) el.remove(); }
+    else { this.broadcast(); this.render(); }
+  },
+  goLobby() { for (const p of [...this.players.values()]) { if (!p.on) this.players.delete(p.id); p.ready = false; } this.phase = 'lobby'; this.broadcast(); this.render(); },
   stateFor(p, extra) {
     const hidden = this.phase === 'lobby' || this.phase === 'intro';
     return Object.assign({
@@ -588,7 +613,7 @@ const Host = {
         <div class="stack">
           <div class="card stack">
             <h2>Players <span class="dim">(${players.length})</span></h2>
-            <div class="chips">${players.map(p => `<div class="chip" style="animation:none">${avatar(p.ch)}${esc(p.name)}${p.ready ? ' ✅' : ''}</div>`).join('') || '<span class="dim">Waiting for players to join…</span>'}</div>
+            <div class="chips">${players.map(p => `<div class="chip" style="animation:none">${avatar(p.ch)}${esc(p.name)}${p.ready ? ' ✅' : ''}<button class="x" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">✕</button></div>`).join('') || '<span class="dim">Waiting for players to join…</span>'}</div>
             ${players.length ? `<p class="dim" style="font-weight:700">${this.allReady() ? "Everyone's ready — anyone can start the game from their phone." : 'Tap <b>Ready</b> on your phone. Once everyone is ready, anyone can start the game.'}</p>` : ''}
           </div>
           ${past ? this.statsHtml(past) + `<button class="btn ghost small" data-act="clearstats" style="align-self:flex-end">Reset this group's record</button>` : ''}
@@ -614,7 +639,7 @@ const Host = {
           <div class="badge" style="font-size:22px">${t.icon} ${t.name} · Round ${r.n} of ${r.total}</div>
           <div class="timer" id="timer">${fmt(this.endsAt - Date.now())}</div>
           <p class="dim" style="font-weight:700">${this.words.size} words hiding in this grid${r.x > 1 ? ' · all words ×' + r.x : ''}</p>
-          <div class="chips" style="justify-content:center">${players.map(p => `<div class="chip ${p.on ? '' : 'off'}" data-p="${esc(p.id)}">${avatar(p.ch)}${esc(p.name)} <b>${p.words.length}</b></div>`).join('')}</div>
+          <div class="chips" style="justify-content:center">${players.map(p => `<div class="chip ${p.on ? '' : 'off'}" data-p="${esc(p.id)}">${avatar(p.ch)}${esc(p.name)} <b>${p.words.length}</b><button class="x" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">✕</button></div>`).join('')}</div>
           <button class="btn ghost small" data-act="end">End round now</button>
         </div>
       </div>`;
@@ -628,7 +653,7 @@ const Host = {
         ${r.final && winners.length ? `<div class="winner">🏆 ${winners.length > 1 ? "It's a tie: " : ''}${winners.map(p => esc(p.name)).join(' & ')} ${winners.length > 1 ? '' : 'wins!'}</div>` : ''}
         <p class="dim" style="font-weight:700">${t.icon} ${t.name} · Round ${r.round.n} of ${r.round.total} · ${r.foundCount} of ${r.total} possible words found${r.cancel ? ' · crossed-out words were found by more than one player' : ''}</p>
         <div class="board">${r.table.map((p, i) => `<div class="card pcard ${p.total === top && top > 0 ? 'win' : ''}" style="--i:${i}">
-          <h3><span>${avatar(p.ch, 44)}${esc(p.name)}</span><span><span class="dim" style="font-size:16px">+${p.score}</span> <span style="color:var(--gold)">${p.total}</span></span></h3>
+          <h3><span>${avatar(p.ch, 44)}${esc(p.name)}<button class="x" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">✕</button></span><span><span class="dim" style="font-size:16px">+${p.score}</span> <span style="color:var(--gold)">${p.total}</span></span></h3>
           <div class="words">${p.words.map(x => `<span class="w ${x.shared && r.cancel ? 'shared' : ''}">${x.w}<sup>${x.pts || ''}</sup></span>`).join('') || '<span class="dim">No words</span>'}</div>
         </div>`).join('')}</div>
         ${r.stats ? this.statsHtml(r.stats) : ''}
@@ -646,9 +671,9 @@ const Player = {
 
   start(code, name, ch) {
     this.code = code; this.name = name; this.ch = ch;
-    let id = null; try { id = sessionStorage.getItem('ws-id'); } catch {}
-    this.id = id || (Math.random().toString(36).slice(2) + Date.now().toString(36));
-    try { sessionStorage.setItem('ws-id', this.id); } catch {}
+    const pid = params.get('pid');                        // ?pid= lets several test players share one browser
+    this.id = pid || store.get('ws-id') || (Math.random().toString(36).slice(2) + Date.now().toString(36));
+    if (!pid) store.set('ws-id', this.id);
     store.set('ws-name', name); store.set('ws-ch', ch);
     this.connect(); this.render();
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !(this.conn && this.conn.open)) { this.fails = 0; this.connect(); } else { this.lastRx = Date.now() - 8000; this.heartbeat(); } });
@@ -663,10 +688,11 @@ const Player = {
   },
   connect() {
     clearTimeout(this.retry); clearTimeout(this.openT);
+    if (this.kicked) return;
     if (this.peer) try { this.peer.destroy(); } catch {}
     const live = () => this.peer === peer && this.conn && this.conn.open;
     const again = msg => {
-      if (this.peer !== peer) return;
+      if (this.peer !== peer || this.kicked) return;
       this.fails = (this.fails || 0) + 1; this.net = msg; this.showNet();
       clearTimeout(this.retry); this.retry = setTimeout(() => this.connect(), Math.min(1500 * this.fails, 6000));
     };
@@ -685,7 +711,7 @@ const Player = {
     peer.on('disconnected', () => { if (!live()) again('Reconnecting…'); });
   },
   heartbeat() {
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible' || this.kicked) return;
     if (this.conn && this.conn.open) {
       if (Date.now() - this.lastRx > 13000) { this.net = 'Reconnecting…'; this.showNet(); return this.connect(); }
       try { this.conn.send({ t: 'ping' }); } catch {}
@@ -698,6 +724,12 @@ const Player = {
   },
   onData(m) {
     if (!m || typeof m !== 'object') return;
+    if (m.t === 'kicked') {
+      this.kicked = true; this.st = null; this.net = ''; this.showNet(); clearTimeout(this.retry); clearTimeout(this.openT); clearInterval(this.tick);
+      try { this.peer.destroy(); } catch {}
+      app.innerHTML = `<div class="center">${LOGO}<h2>You were removed from the game</h2><p class="dim">This usually means you had joined twice.</p><button class="btn" onclick="location.reload()">Rejoin</button></div>`;
+      return;
+    }
     if (m.t === 'state') {
       const prev = this.st && this.st.phase;
       this.st = m; this.found = (m.found || []).slice().reverse(); this.path = [];
