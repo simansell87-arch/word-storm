@@ -117,6 +117,11 @@
   .w.new { animation: pop .35s cubic-bezier(.2, 1.6, .4, 1) both; }
   .w.shared { text-decoration: line-through; opacity: .5; }
   .w sup { color: var(--gold); margin-left: 3px; }
+  .mlist { gap: 0; max-height: 46vh; overflow: auto; -webkit-overflow-scrolling: touch; padding: 6px 14px; }
+  .mrow { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; background: none; border: 0; border-top: 1px solid #453b96; color: inherit; font: inherit; font-weight: 700; padding: 12px 4px; cursor: pointer; text-align: left; }
+  .mrow:first-child { border-top: 0; } .mrow:active { background: #352c85; }
+  .mwho { display: flex; flex-wrap: wrap; gap: 6px 16px; flex: 1; } .mwho > span { display: inline-flex; align-items: center; gap: 6px; }
+  .mround { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
   .w.def { cursor: pointer; -webkit-tap-highlight-color: transparent; }
   .w.def:active { transform: scale(.94); }
   .defback { position: fixed; inset: 0; z-index: 60; background: rgba(8, 5, 30, .72); display: flex; align-items: center; justify-content: center; padding: 18px; }
@@ -465,9 +470,12 @@ const Host = {
       if (a === 'end') this.finish();
       if (a === 'lobby') this.goLobby();
       if (a === 'kick') this.kick(b.dataset.id);
-      if (a === 'records') { this.showRecords = !this.showRecords; this.render(); }
+      if (a === 'records') { this.showRecords = !this.showRecords; this.viewMatch = null; this.render(); }
+      if (a === 'match') { this.viewMatch = b.dataset.id; this.render(); scrollTo(0, 0); }
+      if (a === 'matchback') { this.viewMatch = null; this.render(); }
+      if (a === 'delmatch' && confirm("Delete this match? This can't be undone.")) { store.set('ws-history', JSON.stringify(this.history().filter(x => x.id !== b.dataset.id))); this.viewMatch = null; this.render(); }
       if (a === 'delrec' && confirm("Delete this record? This can't be undone.")) { const all = this.allStats(); delete all[b.dataset.key]; store.set('ws-stats', JSON.stringify(all)); this.render(); }
-      if (a === 'delall' && confirm("Delete every record? This can't be undone.")) { store.set('ws-stats', '{}'); this.render(); }
+      if (a === 'delall' && confirm("Delete every record and every past match? This can't be undone.")) { store.set('ws-stats', '{}'); store.set('ws-history', '[]'); this.render(); }
       if (a === 'clearstats' && confirm("Reset this group's record? This can't be undone.")) {
         const all = this.allStats(); delete all[this.groupKey([...this.players.values()].map(p => p.name))];
         store.set('ws-stats', JSON.stringify(all)); this.render();
@@ -568,7 +576,7 @@ const Host = {
     if (!trie) return;
     const s = this.settings, others = shuffle(Object.keys(TYPES).filter(t => t !== 'classic'));
     const order = s.mix ? ['classic', ...others, ...shuffle(others)] : [];
-    this.game = { n: 0, total: s.rounds, order: Array.from({ length: s.rounds }, (_, i) => s.mix ? order[i % order.length] : 'classic') };
+    this.game = { id: Date.now().toString(36), n: 0, total: s.rounds, order: Array.from({ length: s.rounds }, (_, i) => s.mix ? order[i % order.length] : 'classic') };
     for (const p of this.players.values()) { p.total = 0; p.best = ''; }
     this.nextRound();
   },
@@ -674,6 +682,7 @@ const Host = {
     const final = this.game.n >= this.game.total;
     const missed = [...this.words].filter(w => !counts.has(w)).sort((a, b) => b.length - a.length || a.localeCompare(b)).slice(0, 30);
     this.results = { round: this.round, final, stats: final ? this.recordGame(table) : null, table, missed, total: this.words.size, foundCount: [...counts.keys()].filter(w => this.words.has(w)).length, cancel };
+    this.saveMatch(table, missed, final);
     this.broadcast(); this.render();
     if (this.results.final) { confetti(140); Sound.fanfare(); } else Sound.end();
   },
@@ -695,11 +704,52 @@ const Host = {
     all[key] = g; store.set('ws-stats', JSON.stringify(all));
     return g;
   },
+  /* match history: every round's board and words, newest first, kept on this device */
+  history() { try { const h = JSON.parse(store.get('ws-history') || '[]'); return Array.isArray(h) ? h : []; } catch { return []; } },
+  saveMatch(table, missed, final) {
+    if (!table.length) return;
+    const h = this.history(), r = this.round;
+    let m = h.find(x => x.id === this.game.id);
+    if (!m) { m = { id: this.game.id, rounds: [] }; h.unshift(m); }
+    m.t = Date.now(); m.final = final; m.key = this.groupKey(table.map(x => x.name)); m.cancel = this.settings.cancel;
+    m.table = table.map(x => ({ name: x.name, ch: x.ch, total: x.total }));
+    m.rounds.push({ n: r.n, total: r.total, type: r.type, size: this.settings.size, grid: this.grid, mult: this.mult, possible: this.words.size, missed: missed.slice(0, 20),
+      players: table.map(x => ({ name: x.name, ch: x.ch, score: x.score, words: x.words.map(w => [w.w, w.pts, w.shared ? 1 : 0]) })) });
+    let keep = h.slice(0, 60), json = JSON.stringify(keep);
+    while (json.length > 1500000 && keep.length > 1) { keep.pop(); json = JSON.stringify(keep); }
+    store.set('ws-history', json);
+  },
+  matchLine(m) {
+    const top = m.table[0].total, when = new Date(m.t);
+    return `<button class="mrow" data-act="match" data-id="${esc(m.id)}"><span class="dim">${when.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+      <span class="mwho">${m.table.map(x => `<span>${avatar(x.ch, 24)}${esc(x.name)} <b style="color:${x.total === top && top > 0 ? 'var(--gold)' : 'inherit'}">${x.total}</b></span>`).join('')}</span>
+      <span class="dim">${m.final ? m.rounds.length + ' round' + (m.rounds.length === 1 ? '' : 's') : 'unfinished'} ›</span></button>`;
+  },
+  matchHtml(m) {
+    const top = m.table[0].total, when = new Date(m.t);
+    return `<div class="results">
+      <div class="row" style="justify-content:space-between">${LOGO}
+        <div class="row"><button class="btn ghost" data-act="delmatch" data-id="${esc(m.id)}">Delete this match</button><button class="btn" data-act="matchback">Back</button></div></div>
+      <h2>🕘 ${when.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} <span class="dim">· ${when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}${m.final ? '' : ' · unfinished'}</span></h2>
+      <div class="card stack">${m.table.map((x, i) => `<div class="setting"><span style="display:inline-flex;align-items:center;gap:8px">${i + 1}. ${avatar(x.ch, 28)}${esc(x.name)}${x.total === top && top > 0 ? ' 🏆' : ''}</span><span style="color:var(--gold)">${x.total}</span></div>`).join('')}</div>
+      <p class="dim" style="font-size:13px;font-weight:700">Tap any word to see what it means${m.cancel === 'first' ? ' · crossed-out words were found by someone else first' : m.cancel ? ' · crossed-out words were found by more than one player' : ''}</p>
+      ${m.rounds.map(r => { const t = TYPES[r.type] || TYPES.classic, found = new Set(r.players.flatMap(x => x.words.map(w => w[0]))).size; return `<div class="card stack">
+        <h3>${t.icon} Round ${r.n} of ${r.total} · ${t.name} <span class="dim">· ${found} of ${r.possible} possible words found</span></h3>
+        <div class="mround"><div>${gridHtml(r.grid, r.size, 'min(30vh, 70vw, 240px)', r.mult, -1)}</div>
+        <div class="stack" style="flex:1;min-width:240px;gap:12px">${r.players.map(x => `<div><div style="display:flex;justify-content:space-between;font-weight:800;margin-bottom:6px"><span style="display:inline-flex;align-items:center;gap:8px">${avatar(x.ch, 28)}${esc(x.name)}</span><span style="color:var(--gold)">+${x.score}</span></div>
+          <div class="words">${x.words.map(w => `<span class="w def ${w[2] && m.cancel ? 'shared' : ''}" data-def="${w[0]}">${w[0]}<sup>${w[1] || ''}</sup></span>`).join('') || '<span class="dim">No words</span>'}</div></div>`).join('')}
+          ${r.missed.length ? `<div><div class="dim" style="font-weight:800;margin-bottom:6px">Longest words nobody found</div><div class="words">${r.missed.map(w => `<span class="w def" data-def="${w}">${w}</span>`).join('')}</div></div>` : ''}</div></div>
+      </div>`; }).join('')}
+    </div>`;
+  },
   recordsHtml() {
+    const hist = this.history(), open = this.viewMatch && hist.find(x => x.id === this.viewMatch);
+    if (open) return this.matchHtml(open);
     const all = this.allStats(), keys = Object.keys(all).sort((a, b) => (all[b].last || 0) - (all[a].last || 0));
     return `<div class="results">
       <div class="row" style="justify-content:space-between">${LOGO}
-        <div class="row">${keys.length ? `<button class="btn ghost" data-act="delall">Delete all</button>` : ''}<button class="btn" data-act="records">Back</button></div></div>
+        <div class="row">${keys.length || hist.length ? `<button class="btn ghost" data-act="delall">Delete all</button>` : ''}<button class="btn" data-act="records">Back</button></div></div>
+      ${hist.length ? `<h2>🕘 Past matches <span class="dim">· tap one to see its words</span></h2><div class="card stack mlist">${hist.map(m => this.matchLine(m)).join('')}</div>` : ''}
       <h2>📊 Records <span class="dim">· ${keys.length} group${keys.length === 1 ? '' : 's'}</span></h2>
       ${keys.map(k => `<div class="stack" style="gap:8px">${this.statsHtml(all[k])}
         <div class="row" style="justify-content:space-between"><span class="dim">Last played ${all[k].last ? new Date(all[k].last).toLocaleDateString() : '–'}</span>
@@ -756,7 +806,7 @@ const Host = {
             <div class="setting">Words found by 2+ players ${seg('cancel', [['first', 'First finder scores'], [true, 'Nobody scores'], [false, 'Everyone scores']])}</div>
           </div>
           <button class="btn" data-act="start" ${ready ? '' : 'disabled'}>${this.dict === 'loading' ? 'Loading dictionary…' : this.dict !== 'ready' ? 'Dictionary failed to load' : 'Start game'}</button>
-          <button class="btn ghost small" data-act="records" style="align-self:flex-start">📊 Records</button>
+          <button class="btn ghost small" data-act="records" style="align-self:flex-start">📊 Records &amp; past matches</button>
         </div>
       </div>`;
     } else if (this.phase === 'intro') {
