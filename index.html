@@ -715,7 +715,7 @@ const Host = {
     m.table = table.map(x => ({ name: x.name, ch: x.ch, total: x.total }));
     m.rounds.push({ n: r.n, total: r.total, type: r.type, size: this.settings.size, grid: this.grid, mult: this.mult, possible: this.words.size, missed: missed.slice(0, 20),
       players: table.map(x => ({ name: x.name, ch: x.ch, score: x.score, words: x.words.map(w => [w.w, w.pts, w.shared ? 1 : 0]) })) });
-    let keep = h.slice(0, 60), json = JSON.stringify(keep);
+    let keep = h.slice(0, 5), json = JSON.stringify(keep);
     while (json.length > 1500000 && keep.length > 1) { keep.pop(); json = JSON.stringify(keep); }
     store.set('ws-history', json);
   },
