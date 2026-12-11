@@ -117,6 +117,14 @@
   .w.new { animation: pop .35s cubic-bezier(.2, 1.6, .4, 1) both; }
   .w.shared { text-decoration: line-through; opacity: .5; }
   .w sup { color: var(--gold); margin-left: 3px; }
+  .w.def { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .w.def:active { transform: scale(.94); }
+  .defback { position: fixed; inset: 0; z-index: 60; background: rgba(8, 5, 30, .72); display: flex; align-items: center; justify-content: center; padding: 18px; }
+  .defbox { background: #2b2370; border: 2px solid #5a4fc0; border-radius: 20px; padding: 22px; width: min(560px, 100%); max-height: 80vh; overflow: auto; -webkit-overflow-scrolling: touch; box-shadow: 0 20px 60px rgba(0,0,0,.5); animation: pop .25s cubic-bezier(.2, 1.4, .4, 1) both; }
+  .defbox h3 { font-size: 30px; letter-spacing: 2px; color: var(--gold); margin: 0 0 2px; }
+  .defbox .pos { color: var(--dim); font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; margin: 14px 0 4px; }
+  .defbox ol { margin: 0; padding-left: 22px; } .defbox li { margin: 4px 0; font-weight: 600; line-height: 1.35; }
+  .defbox .src { color: var(--dim); font-size: 12px; margin-top: 14px; }
   table.stats { width: 100%; border-collapse: collapse; font-weight: 700; font-variant-numeric: tabular-nums; }
   table.stats th { color: var(--dim); font-size: 13px; text-align: right; padding: 4px 8px; white-space: nowrap; }
   table.stats td { text-align: right; padding: 6px 8px; border-top: 1px solid #453b96; white-space: nowrap; }
@@ -350,6 +358,38 @@ function floatUp(html, x, y, cls) {
   d.style.left = x + 'px'; d.style.top = y + 'px'; fx.appendChild(d);
   d.addEventListener('animationend', () => d.remove());
 }
+const defCache = new Map();
+async function lookup(word) {
+  const w = word.toLowerCase(); if (defCache.has(w)) return defCache.get(w);
+  const get = async url => { const c = new AbortController(), t = setTimeout(() => c.abort(), 7000); try { const r = await fetch(url, { signal: c.signal }); return r.ok ? await r.json() : null; } finally { clearTimeout(t); } };
+  const text = h => { const d = document.createElement('div'); d.innerHTML = h; d.querySelectorAll('style,link,script').forEach(n => n.remove()); return d.textContent.trim(); };
+  let out = null, offline = false;
+  try {
+    const j = await get('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(w));
+    if (Array.isArray(j)) { out = []; for (const e of j) for (const m of e.meanings || []) out.push({ pos: m.partOfSpeech, defs: m.definitions.map(x => x.definition).filter(Boolean).slice(0, 3) }); }
+  } catch (e) { offline = true; }
+  if (!out || !out.length) try {
+    const j = await get('https://en.wiktionary.org/api/rest_v1/page/definition/' + encodeURIComponent(w));
+    if (j && j.en) { out = j.en.map(m => ({ pos: m.partOfSpeech, defs: m.definitions.map(x => text(x.definition)).filter(Boolean).slice(0, 3) })); offline = false; }
+  } catch (e) { offline = true; }
+  out = (out || []).filter(m => m.defs.length).slice(0, 4);
+  if (offline && !out.length) return { offline: true };
+  defCache.set(w, out); return out;
+}
+function showDef(word) {
+  document.querySelectorAll('.defback').forEach(n => n.remove());
+  const back = document.createElement('div'); back.className = 'defback';
+  back.innerHTML = `<div class="defbox" role="dialog" aria-label="Definition of ${esc(word)}"><h3>${esc(word.toUpperCase())}</h3><div class="body"><p class="dim">Looking it up…</p></div><button class="btn ghost small" style="margin-top:16px;width:100%">Close</button></div>`;
+  back.addEventListener('click', e => { if (e.target === back || e.target.closest('button')) back.remove(); });
+  document.body.appendChild(back);
+  lookup(word).then(r => {
+    const body = back.querySelector('.body');
+    if (r.offline) body.innerHTML = '<p class="dim">Couldn\'t reach the dictionary. Definitions need an internet connection.</p>';
+    else if (!r.length) body.innerHTML = '<p class="dim">It\'s a valid word in the game\'s word list, but the online dictionary has no entry for it.</p>';
+    else body.innerHTML = r.map(m => `<div class="pos">${esc(m.pos || '')}</div><ol>${m.defs.map(d => `<li>${esc(d)}</li>`).join('')}</ol>`).join('') + '<p class="src">Definitions from Wiktionary</p>';
+  });
+}
+document.addEventListener('click', e => { const el = e.target.closest('[data-def]'); if (el) showDef(el.dataset.def); });
 function confetti(n) {
   const cols = ['#ff6b4a', '#ffd166', '#3ddc97', '#5aa9ff', '#ff7ac8', '#c86bff'];
   for (let i = 0; i < n; i++) {
@@ -745,10 +785,10 @@ const Host = {
         <p class="dim" style="font-weight:700">${t.icon} ${t.name} · Round ${r.round.n} of ${r.round.total} · ${r.foundCount} of ${r.total} possible words found${r.cancel === 'first' ? ' · crossed-out words were found by someone else first' : r.cancel ? ' · crossed-out words were found by more than one player' : ''}</p>
         <div class="board">${r.table.map((p, i) => `<div class="card pcard ${p.total === top && top > 0 ? 'win' : ''}" style="--i:${i}">
           <h3><span>${avatar(p.ch, 44)}${esc(p.name)}<button class="x" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">✕</button></span><span><span class="dim" style="font-size:16px">+${p.score}</span> <span style="color:var(--gold)">${p.total}</span></span></h3>
-          <div class="words">${p.words.map(x => `<span class="w ${x.shared && r.cancel ? 'shared' : ''}">${x.w}<sup>${x.pts || ''}</sup></span>`).join('') || '<span class="dim">No words</span>'}</div>
+          <div class="words">${p.words.map(x => `<span class="w def ${x.shared && r.cancel ? 'shared' : ''}" data-def="${x.w}">${x.w}<sup>${x.pts || ''}</sup></span>`).join('') || '<span class="dim">No words</span>'}</div>
         </div>`).join('')}</div>
         ${r.stats ? this.statsHtml(r.stats) : ''}
-        ${r.missed.length ? `<div class="card stack"><h3>Longest words nobody found</h3><div class="words">${r.missed.map(w => `<span class="w">${w}</span>`).join('')}</div></div>` : ''}
+        ${r.missed.length ? `<div class="card stack"><h3>Longest words nobody found</h3><p class="dim" style="font-size:13px;font-weight:700">Tap any word to see what it means</p><div class="words">${r.missed.map(w => `<span class="w def" data-def="${w}">${w}</span>`).join('')}</div></div>` : ''}
         <div style="display:flex;justify-content:center;padding:8px">${gridHtml(this.grid, s.size, 'min(36vh, 60vw, 300px)', this.mult, -1)}</div>
       </div>`;
     }
@@ -951,7 +991,7 @@ const Player = {
           <p style="font-weight:800;font-size:20px">${r.final ? (won ? '🏆 You won the game!' : 'You finished ' + ord(rank)) : (won ? "You're in the lead!" : "You're " + ord(rank))}</p>
           <div style="font-size:60px;font-weight:900;color:var(--gold);line-height:1">${mine.total}</div>
           <p class="dim" style="font-weight:700">+${mine.score} this round</p>
-          <div class="words" style="justify-content:center">${mine.words.map(x => `<span class="w ${x.shared && r.cancel ? 'shared' : ''}">${x.w}<sup>${x.pts || ''}</sup></span>`).join('') || '<span class="dim">No words this round</span>'}</div></div>` : ''}
+          <div class="words" style="justify-content:center">${mine.words.map(x => `<span class="w def ${x.shared && r.cancel ? 'shared' : ''}" data-def="${x.w}">${x.w}<sup>${x.pts || ''}</sup></span>`).join('') || '<span class="dim">No words this round</span>'}</div>${mine.words.length ? '<p class="dim" style="font-size:12px;font-weight:700">Tap a word to see what it means</p>' : ''}</div>` : ''}
         <div class="card stack" style="width:100%">${r.table.map((p, i) => `<div class="setting"><span style="display:inline-flex;align-items:center;gap:8px">${i + 1}. ${avatar(p.ch, 28)}${esc(p.name)}</span><span style="color:var(--gold)">${p.total}</span></div>`).join('')}</div>
         ${r.stats && r.table.length > 1 ? `<div class="card stack" style="width:100%"><h3 style="font-size:16px">📊 This group · ${r.stats.games} game${r.stats.games === 1 ? '' : 's'}</h3>
           ${Object.values(r.stats.p).sort((a, b) => b.wins - a.wins).map(e => `<div class="setting"><span style="display:inline-flex;align-items:center;gap:8px">${avatar(e.ch, 28)}${esc(e.name)}</span><span>${e.wins} win${e.wins === 1 ? '' : 's'}</span></div>`).join('')}</div>` : ''}
